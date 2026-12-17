@@ -1,7 +1,10 @@
 pub mod calendar;
 pub mod candle_runs;
 pub mod collection;
+pub mod discord_rpc;
 pub mod goals;
 pub mod overlay_settings;
 pub mod overview;
 pub mod routes;
+pub mod settings;
+pub mod updates;

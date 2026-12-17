@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 mod assets;
+mod desktop;
 mod domain;
 mod http;
 mod theme;

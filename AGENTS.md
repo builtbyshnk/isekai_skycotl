@@ -60,7 +60,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## Project
 
-Isekai is a Tauri 2 desktop app for Sky: Children of the Light, built with React, TypeScript, Vite, Rust, Tailwind CSS, and shadcn/ui.
+Isekai is a native desktop app for Sky: Children of the Light, built in Rust with `gpui` and `gpui-kit` (`gpui-component`).
 
 ## Platform Support
 
@@ -71,51 +71,32 @@ Isekai is developed and maintained for Windows, macOS, and Linux.
 - Treat window management, transparency, shortcuts, paths, packaging, and system integration as cross-platform concerns.
 - Verify platform-specific fixes on the affected operating system and run the shared checks for every change.
 
-## Local Skills
-
-Always use the project-installed shadcn skill before any shadcn/ui or component work:
-
-`./.agents/skills/shadcn/SKILL.md`
-
-Follow its linked rules in `./.agents/skills/shadcn/rules/`, especially composition, styling, forms, and icons. Prefer existing shadcn components in `src-ui/components/ui` before writing custom UI.
-
 ## Commands
 
-- Install dependencies: `bun install`
-- Run tests: `bun run test`
-- Build app: `bun run build`
-- Run desktop app: `bun tauri dev`
-- Check Rust backend: `cd src-rs && cargo check`
+- Format check: `cargo fmt --all -- --check`
+- Lint: `cargo clippy --all-targets -- -D warnings`
+- Run tests: `cargo test --all-targets`
+- Build app: `cargo build`
+- Run desktop app: `cargo run`
+- Regenerate SkyGame data (`assets/data/selected-data.json`): `bun run skygame-data`
 
 ## Structure
 
-- `src-ui/` contains the React app.
-- `src-ui/components/ui/` contains local shadcn/ui components.
-- `src-ui/pages.tsx` contains the main page components.
-- `src-rs/` contains the Tauri/Rust app.
+- `src/main.rs` is the desktop application entry point and window/HTTP setup.
+- `src/theme.rs`, `src/assets.rs`, and `src/desktop.rs` handle OKLCH theming, embedded assets, system tray, notifications, and global hotkeys.
+- `src/domain/` contains core Sky time, shard, event, SkyGame-Data, planner, settings, i18n, Discord RPC, and process monitoring logic.
+- `src/ui/` contains the `gpui` / `gpui-kit` app shell, sidebar, overlay window, shared widgets, and pages (`src/ui/pages/`).
+- `assets/` contains embedded data (`assets/data/selected-data.json`), 16 i18n JSON files (`assets/i18n/`), icons, and images.
 - `docs/` contains the static website.
-
-## Rust vs TypeScript
-
-Over time we want more logic in Rust (`src-rs/`) and less in TypeScript (`src-ui/`). Rust stays in `src-rs/`; `src-ui/` remains TypeScript/React for the UI. This is not about building UI in Rust.
-
-Before writing code, decide where it belongs:
-
-- **Core logic** always lives in Rust.
-- **Heavy and medium logic** should land in Rust when practical; expose it to the UI through Tauri commands or events instead of reimplementing it in TypeScript.
-- **TypeScript** is for the UI layer: components, layout, user input, and thin glue that calls into Rust.
-
-This is not a rule to always pick Rust. Use judgment — if something is clearly view-only or trivial frontend wiring, keep it in TypeScript.
+- `workers/` contains the Cloudflare Worker backend.
 
 ## UI Rules
 
-- Use shadcn primitives such as `Button`, `Card`, `Tabs`, `Dialog`, `Input`, `Select`, `Switch`, `Badge`, `Separator`, and `Tooltip` when available.
-- Keep `TabsTrigger` inside `TabsList`.
-- Use full `Card` composition: `CardHeader`, `CardTitle`, `CardDescription`, and `CardContent`.
-- Use semantic Tailwind tokens like `bg-background`, `bg-card`, `text-foreground`, `text-muted-foreground`, `border-border`, and `text-primary`.
-- Use lucide icons consistently with the existing app.
+- Prefer `gpui-kit` / `gpui-component` primitives (`Switch`, `Slider`, `Select`, `Input`, `TabBar`, `Sidebar`, `Tooltip`, `TextView`) and shared helpers in `src/ui/components.rs` before adding custom chrome.
+- Derive colors from `gpui_kit::component::ActiveTheme::theme(cx)` and OKLCH tokens in `src/theme.rs` rather than hardcoding hex colors.
+- Use `gpui_kit::assets::IconName` Lucide icons consistently with the existing app.
 - Avoid unrelated refactors and preserve user changes.
 
 ## Verification
 
-After code changes, run the narrowest useful check. For UI or TypeScript changes, prefer `bun run build`.
+After code changes, run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`, and `cargo build`.

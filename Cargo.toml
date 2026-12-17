@@ -19,3 +19,7 @@ uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "native-tls", "charset", "http2", "system-proxy"] }
 futures = "0.3"
 anyhow = "1"
+global-hotkey = "0.11"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+notify-rust = "4"
