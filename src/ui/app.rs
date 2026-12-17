@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate, Utc};
 use gpui_kit::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Window,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Window,
     component::{
         ActiveTheme as _, StyledExt as _, TitleBar, h_flex, label::Label,
         scroll::ScrollableElement as _, v_flex,
     },
     div,
+    prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -21,14 +22,17 @@ use crate::{
         },
         events::{EventGenerationSettings, EventInstance, generate_event_instances},
         i18n::translate,
-        planner::{PlannerState, load_planner, load_reminders, save_planner},
+        planner::{PlannerState, load_planner, load_reminders, save_planner, save_reminders},
         process::is_process_running,
         settings::{AppSettings, AppThemeMode, load_settings, save_settings},
     },
     theme::{apply_appearance, extra_colors},
 };
 
+use super::UiAction;
 use super::UiCallback;
+use super::components::event_reminder_key;
+use super::pages::{calendar::render_calendar_page, overview::render_overview_page};
 use super::sidebar::{AppPage, SidebarParams, render_app_sidebar};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +181,23 @@ impl IsekaiApp {
         cx.notify();
     }
 
+    pub fn toggle_reminder(&mut self, event: &EventInstance, cx: &mut Context<Self>) {
+        let key = event_reminder_key(event);
+        if self.reminders.get(&key).copied() == Some(true) {
+            self.reminders.remove(&key);
+        } else {
+            self.reminders.insert(key, true);
+        }
+        save_reminders(&self.reminders);
+        cx.notify();
+    }
+
+    pub fn toggle_overlay_enabled(&mut self, cx: &mut Context<Self>) {
+        self.settings.overlay.enabled = !self.settings.overlay.enabled;
+        save_settings(&self.settings);
+        cx.notify();
+    }
+
     fn titlebar_breadcrumb(&self) -> String {
         let lang = self.settings.language;
         let page_label = translate(lang, self.active_page.title_key());
@@ -225,7 +246,54 @@ impl Render for IsekaiApp {
             }
         });
 
+        let on_toggle_overlay: UiAction = Rc::new({
+            let entity = cx.entity();
+            move |_, cx| {
+                entity.update(cx, |this, cx| this.toggle_overlay_enabled(cx));
+            }
+        });
+        let on_toggle_reminder: UiCallback<EventInstance> = Rc::new({
+            let entity = cx.entity();
+            move |event, _, cx| {
+                entity.update(cx, |this, cx| this.toggle_reminder(&event, cx));
+            }
+        });
+
         let page_title = translate(self.settings.language, self.active_page.title_key());
+        let page_content: AnyElement = match self.active_page {
+            AppPage::Overview => render_overview_page(
+                &self.events,
+                &self.planner,
+                &self.settings,
+                &self.reminders,
+                extra,
+                on_toggle_overlay,
+                on_toggle_reminder,
+                cx,
+            )
+            .into_any_element(),
+            AppPage::Calendar => render_calendar_page(self.selected_date, &self.planner, extra, cx)
+                .into_any_element(),
+            _ => v_flex()
+                .w_full()
+                .child(render_page_header_with_action(
+                    &page_title,
+                    page_description(self.active_page),
+                    None,
+                    cx,
+                ))
+                .child(
+                    v_flex().p_5().gap_4().child(
+                        Label::new(format!(
+                            "{page_title} — porting in progress ({} upcoming events loaded)",
+                            self.events.len()
+                        ))
+                        .text_sm()
+                        .text_color(theme.muted_foreground),
+                    ),
+                )
+                .into_any_element(),
+        };
 
         v_flex()
             .size_full()
@@ -276,30 +344,18 @@ impl Render for IsekaiApp {
                             .h_full()
                             .min_w_0()
                             .overflow_y_scrollbar()
-                            .child(render_page_header(
-                                &page_title,
-                                page_description(self.active_page),
-                                cx,
-                            ))
-                            .child(
-                                v_flex()
-                                    .p_5()
-                                    .gap_4()
-                                    .child(
-                                        Label::new(format!(
-                                            "{page_title} — porting in progress ({} upcoming events loaded)",
-                                            self.events.len()
-                                        ))
-                                        .text_sm()
-                                        .text_color(theme.muted_foreground),
-                                    ),
-                            ),
+                            .child(page_content),
                     ),
             )
     }
 }
 
-pub fn render_page_header(title: &str, description: &str, cx: &App) -> impl IntoElement {
+pub fn render_page_header_with_action(
+    title: &str,
+    description: &str,
+    action: Option<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme();
 
     h_flex()
@@ -328,6 +384,7 @@ pub fn render_page_header(title: &str, description: &str, cx: &App) -> impl Into
                         .text_color(theme.muted_foreground),
                 ),
         )
+        .when_some(action, |this, action| this.child(action))
 }
 
 fn page_description(page: AppPage) -> &'static str {
