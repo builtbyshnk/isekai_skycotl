@@ -9,9 +9,9 @@ mod ui;
 
 use std::sync::Arc;
 
-use gpui_kit::{component::TitleBar, *};
+use gpui_kit::*;
 
-use assets::IsekaiAssets;
+use assets::{IsekaiAssets, register_bundled_fonts};
 use domain::settings::load_settings;
 use http::ReqwestHttpClient;
 use theme::apply_appearance;
@@ -25,6 +25,7 @@ fn main() {
         .with_http_client(Arc::new(ReqwestHttpClient::new()))
         .run(|cx| {
             gpui_kit::init(cx);
+            register_bundled_fonts(cx);
             let initial_settings = load_settings();
             apply_appearance(&initial_settings, cx);
 
@@ -38,7 +39,9 @@ fn main() {
                     cx,
                 ))),
                 window_min_size: Some(size(px(980.), px(640.))),
-                ..TitleBar::window_options()
+                window_decorations: Some(WindowDecorations::Client),
+                titlebar: None,
+                ..Default::default()
             };
 
             gpui_kit::open_window(options, cx, |window, cx| {

@@ -120,7 +120,7 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             accent_color: AccentColor::Mira,
-            font_family: FontFamily::Inter,
+            font_family: FontFamily::Lexend,
         }
     }
 }

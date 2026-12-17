@@ -5,6 +5,26 @@ use gpui_kit::{AssetSource, Result, SharedString, assets::AllAssets};
 const SKY_AVATAR_ICON_PNG: &[u8] = include_bytes!("../assets/images/sky-avatar-icon.png");
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icons/icon.png");
 
+const BUNDLED_FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/Lexend.ttf"),
+    include_bytes!("../assets/fonts/Inter.ttf"),
+    include_bytes!("../assets/fonts/Montserrat.ttf"),
+    include_bytes!("../assets/fonts/Nunito.ttf"),
+    include_bytes!("../assets/fonts/Outfit.ttf"),
+    include_bytes!("../assets/fonts/WorkSans.ttf"),
+    include_bytes!("../assets/fonts/SourceSans3.ttf"),
+];
+
+pub fn register_bundled_fonts(cx: &gpui_kit::App) {
+    let fonts = BUNDLED_FONTS
+        .iter()
+        .map(|bytes| Cow::Borrowed(*bytes))
+        .collect();
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        eprintln!("Failed to register bundled fonts: {err}");
+    }
+}
+
 pub struct IsekaiAssets;
 
 impl AssetSource for IsekaiAssets {

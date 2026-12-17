@@ -5,10 +5,11 @@ use std::time::Duration;
 use chrono::{Datelike, Local, NaiveDate, Utc};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _,
-    Subscription, Window,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    assets::IconName,
     component::{
-        ActiveTheme as _, IndexPath, StyledExt as _, TitleBar, h_flex,
+        ActiveTheme as _, Icon, IndexPath, Sizable as _, StyledExt as _, h_flex,
         input::{InputEvent, InputState},
         label::Label,
         scroll::ScrollableElement as _,
@@ -1099,20 +1100,88 @@ impl Render for IsekaiApp {
             .bg(extra.page_background)
             .text_color(theme.foreground)
             .child(
-                TitleBar::new().child(
-                    h_flex()
-                        .items_center()
-                        .gap_3()
-                        .px_2()
-                        .child(Label::new("Isekai").text_xs().font_semibold())
-                        .child(div().h_4().w_px().bg(theme.sidebar_border))
-                        .child(
-                            Label::new(self.titlebar_breadcrumb())
-                                .text_xs()
-                                .font_medium()
-                                .text_color(theme.muted_foreground),
-                        ),
-                ),
+                h_flex()
+                    .id("custom-titlebar")
+                    .w_full()
+                    .h_9()
+                    .px_3()
+                    .items_center()
+                    .justify_between()
+                    .bg(theme.title_bar)
+                    .border_b_1()
+                    .border_color(theme.sidebar_border)
+                    .child(
+                        h_flex()
+                            .id("custom-titlebar-drag")
+                            .flex_1()
+                            .h_full()
+                            .items_center()
+                            .gap_3()
+                            .on_mouse_down(MouseButton::Left, |event, window, _| {
+                                if event.click_count >= 2 {
+                                    window.zoom_window();
+                                } else {
+                                    window.start_window_move();
+                                }
+                            })
+                            .child(Label::new("Isekai").text_xs().font_semibold())
+                            .child(div().h_4().w_px().bg(theme.sidebar_border))
+                            .child(
+                                Label::new(self.titlebar_breadcrumb())
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(theme.muted_foreground),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                h_flex()
+                                    .id("window-minimize")
+                                    .w_7()
+                                    .h_7()
+                                    .rounded_md()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(theme.muted_foreground)
+                                    .hover(|s| s.bg(theme.secondary).text_color(theme.foreground))
+                                    .on_click(|_, window, _| window.minimize_window())
+                                    .child(Icon::new(IconName::Minus).xsmall()),
+                            )
+                            .child(
+                                h_flex()
+                                    .id("window-maximize")
+                                    .w_7()
+                                    .h_7()
+                                    .rounded_md()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(theme.muted_foreground)
+                                    .hover(|s| s.bg(theme.secondary).text_color(theme.foreground))
+                                    .on_click(|_, window, _| window.zoom_window())
+                                    .child(Icon::new(IconName::Square).xsmall()),
+                            )
+                            .child(
+                                h_flex()
+                                    .id("window-close")
+                                    .w_7()
+                                    .h_7()
+                                    .rounded_md()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(theme.muted_foreground)
+                                    .hover(|s| {
+                                        s.bg(theme.danger).text_color(theme.danger_foreground)
+                                    })
+                                    .on_click(|_, window, _| window.remove_window())
+                                    .child(Icon::new(IconName::Close).xsmall()),
+                            ),
+                    ),
             )
             .child(
                 h_flex()
