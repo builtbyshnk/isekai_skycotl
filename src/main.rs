@@ -40,7 +40,9 @@ fn main() {
                 ..TitleBar::window_options()
             };
 
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(IsekaiApp::new))
-                .detach_and_log_err(cx);
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| IsekaiApp::new(window, cx))
+            })
+            .detach_and_log_err(cx);
         });
 }

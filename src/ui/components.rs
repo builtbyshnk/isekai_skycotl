@@ -1,5 +1,5 @@
 use gpui_kit::{
-    AnyElement, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
     component::{
@@ -7,6 +7,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         label::Label,
+        select::SelectItem,
         v_flex,
     },
     div,
@@ -19,6 +20,33 @@ use crate::{
     domain::{events::EventInstance, sky_time::format_duration, skygame::string_field},
     theme::SemanticExtraColors,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabeledOption {
+    pub value: String,
+    pub label: SharedString,
+}
+
+impl LabeledOption {
+    pub fn new(value: impl Into<String>, label: impl Into<SharedString>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+        }
+    }
+}
+
+impl SelectItem for LabeledOption {
+    type Value = String;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.value
+    }
+}
 
 pub fn card_container(extra: SemanticExtraColors, cx: &App) -> gpui_kit::Div {
     let theme = cx.theme();

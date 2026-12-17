@@ -7,9 +7,11 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
     component::{
-        ActiveTheme as _, StyledExt as _, TitleBar, h_flex,
+        ActiveTheme as _, IndexPath, StyledExt as _, TitleBar, h_flex,
+        input::{InputEvent, InputState},
         label::Label,
         scroll::ScrollableElement as _,
+        select::{SearchableVec, SelectEvent, SelectState},
         slider::{SliderEvent, SliderState},
         v_flex,
     },
@@ -25,22 +27,31 @@ use crate::{
         },
         events::{EventGenerationSettings, EventInstance, generate_event_instances},
         i18n::translate,
-        planner::{PlannerState, load_planner, load_reminders, save_planner, save_reminders},
+        planner::{
+            PlannerState, create_goal, load_planner, load_reminders, save_planner, save_reminders,
+        },
         process::is_process_running,
         settings::{AppSettings, AppThemeMode, load_settings, save_settings},
     },
     theme::{apply_appearance, extra_colors},
 };
 
-use super::components::event_reminder_key;
+use super::components::{LabeledOption, event_reminder_key};
 use super::overlay_window::{OverlayWindowView, overlay_window_bounds, overlay_window_options};
 use super::pages::{
     calendar::render_calendar_page,
+    candle_runs::{CandleMapViewerState, CandleViewerMutator, render_candle_runs_page},
+    collection::render_collection_page,
+    goals::{GoalInputEntities, render_goals_page},
     overlay_settings::{OverlaySliderEntities, render_overlay_settings_page},
     overview::render_overview_page,
+    routes::{
+        RouteSelectEntities, build_area_options, build_realm_options, render_routes_page,
+        resolve_selected_realm_and_area,
+    },
 };
 use super::sidebar::{AppPage, SidebarParams, render_app_sidebar};
-use super::{SettingsMutator, UiAction, UiCallback};
+use super::{PlannerMutator, SettingsMutator, UiAction, UiCallback};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -77,6 +88,10 @@ pub struct IsekaiApp {
     pub session_started_at_secs: i64,
     pub update_available_version: Option<String>,
     pub overlay_sliders: OverlaySliderEntities,
+    pub route_selects: RouteSelectEntities,
+    pub goal_inputs: GoalInputEntities,
+    pub collection_search: Entity<InputState>,
+    pub candle_map_viewer: CandleMapViewerState,
     pub overlay_window: Option<(AnyWindowHandle, Entity<OverlayWindowView>)>,
     pub overlay_opening: bool,
     pub game_was_running: bool,
@@ -86,7 +101,7 @@ pub struct IsekaiApp {
 }
 
 impl IsekaiApp {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = load_settings();
         let planner = load_planner();
         let reminders = load_reminders();
@@ -95,6 +110,32 @@ impl IsekaiApp {
             NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
         let session_started_at_secs = Utc::now().timestamp();
         let events = compute_events(&settings);
+
+        let realm_options = build_realm_options();
+        let (init_realm, init_area) = resolve_selected_realm_and_area(&planner);
+        let realm_idx = init_realm
+            .as_deref()
+            .and_then(|guid| realm_options.iter().position(|opt| opt.value == guid))
+            .map(IndexPath::new);
+        let route_realm =
+            cx.new(|cx| SelectState::new(SearchableVec::new(realm_options), realm_idx, window, cx));
+
+        let area_options = init_realm
+            .as_deref()
+            .map(build_area_options)
+            .unwrap_or_default();
+        let area_idx = init_area
+            .as_deref()
+            .and_then(|guid| area_options.iter().position(|opt| opt.value == guid))
+            .map(IndexPath::new);
+        let route_area =
+            cx.new(|cx| SelectState::new(SearchableVec::new(area_options), area_idx, window, cx));
+
+        let goal_title = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Black Cape"));
+        let goal_currency = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 50"));
+        let goal_due_date = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
+        let collection_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search items, types, or origins"));
 
         let launch_delay = cx.new(|_| {
             SliderState::new()
@@ -176,6 +217,54 @@ impl IsekaiApp {
                     this.update_settings(|s| s.overlay.mini_map.size = v, cx);
                 }
             }),
+            cx.subscribe_in(
+                &route_realm,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<LabeledOption>>, window, cx| {
+                    if let SelectEvent::Confirm(Some(realm_guid)) = event {
+                        let realm_guid = realm_guid.clone();
+                        let next_areas = build_area_options(&realm_guid);
+                        let first_area = next_areas.first().map(|opt| opt.value.clone());
+                        this.route_selects.area.update(cx, |state, cx| {
+                            state.set_items(SearchableVec::new(next_areas), window, cx);
+                            if let Some(ref area_guid) = first_area {
+                                state.set_selected_value(area_guid, window, cx);
+                            } else {
+                                state.set_selected_index(None, window, cx);
+                            }
+                        });
+                        this.update_planner(
+                            move |p| {
+                                p.active_route.realm_guid = Some(realm_guid);
+                                p.active_route.area_guid = first_area;
+                                p.active_route.target_index = 0;
+                            },
+                            cx,
+                        );
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &route_area,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<LabeledOption>>, _, cx| {
+                    if let SelectEvent::Confirm(Some(area_guid)) = event {
+                        let area_guid = area_guid.clone();
+                        this.update_planner(
+                            move |p| {
+                                p.active_route.area_guid = Some(area_guid);
+                                p.active_route.target_index = 0;
+                            },
+                            cx,
+                        );
+                    }
+                },
+            ),
+            cx.subscribe(&collection_search, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
         ];
 
         let overlay_sliders = OverlaySliderEntities {
@@ -185,6 +274,15 @@ impl IsekaiApp {
             max_events,
             corner_radius,
             mini_map_size,
+        };
+        let route_selects = RouteSelectEntities {
+            realm: route_realm,
+            area: route_area,
+        };
+        let goal_inputs = GoalInputEntities {
+            title: goal_title,
+            currency: goal_currency,
+            due_date: goal_due_date,
         };
 
         let mut app = Self {
@@ -209,6 +307,10 @@ impl IsekaiApp {
             session_started_at_secs,
             update_available_version: None,
             overlay_sliders,
+            route_selects,
+            goal_inputs,
+            collection_search,
+            candle_map_viewer: CandleMapViewerState::default(),
             overlay_window: None,
             overlay_opening: false,
             game_was_running: false,
@@ -328,6 +430,46 @@ impl IsekaiApp {
         save_settings(&self.settings);
         apply_appearance(&self.settings, cx);
         self.events = compute_events(&self.settings);
+        self.sync_overlay_window(cx);
+        cx.notify();
+    }
+
+    pub fn add_goal_from_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.goal_inputs.title.read(cx).value().to_string();
+        if title.trim().is_empty() {
+            return;
+        }
+        let currency_str = self.goal_inputs.currency.read(cx).value().to_string();
+        let currency_needed = currency_str.trim().parse::<u32>().ok();
+        let due_date_str = self.goal_inputs.due_date.read(cx).value().to_string();
+        let due_date = if due_date_str.trim().is_empty() {
+            None
+        } else {
+            Some(due_date_str.trim().to_string())
+        };
+
+        let goal = create_goal(&title, None, currency_needed, due_date, None);
+        self.update_planner(
+            move |p| {
+                p.goals.insert(0, goal);
+            },
+            cx,
+        );
+
+        self.goal_inputs
+            .title
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.goal_inputs
+            .currency
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.goal_inputs
+            .due_date
+            .update(cx, |state, cx| state.set_value("", window, cx));
+    }
+
+    pub fn update_planner_boxed(&mut self, mutate: PlannerMutator, cx: &mut Context<Self>) {
+        mutate(&mut self.planner);
+        save_planner(&self.planner);
         self.sync_overlay_window(cx);
         cx.notify();
     }
@@ -486,6 +628,27 @@ impl Render for IsekaiApp {
                 entity.update(cx, |this, cx| this.update_settings(mutate, cx));
             }
         });
+        let on_update_planner: UiCallback<PlannerMutator> = Rc::new({
+            let entity = cx.entity();
+            move |mutate, _, cx| {
+                entity.update(cx, |this, cx| this.update_planner_boxed(mutate, cx));
+            }
+        });
+        let on_candle_viewer: UiCallback<CandleViewerMutator> = Rc::new({
+            let entity = cx.entity();
+            move |mutate, _, cx| {
+                entity.update(cx, |this, cx| {
+                    mutate(&mut this.candle_map_viewer);
+                    cx.notify();
+                });
+            }
+        });
+        let on_add_goal: UiAction = Rc::new({
+            let entity = cx.entity();
+            move |window, cx| {
+                entity.update(cx, |this, cx| this.add_goal_from_inputs(window, cx));
+            }
+        });
 
         let page_title = translate(self.settings.language, self.active_page.title_key());
         let page_content: AnyElement = match self.active_page {
@@ -512,6 +675,40 @@ impl Render for IsekaiApp {
             .into_any_element(),
             AppPage::Calendar => render_calendar_page(self.selected_date, &self.planner, extra, cx)
                 .into_any_element(),
+            AppPage::Routes => render_routes_page(
+                &self.planner,
+                &self.route_selects,
+                extra,
+                on_update_planner,
+                cx,
+            )
+            .into_any_element(),
+            AppPage::CandleRuns => render_candle_runs_page(
+                &self.planner,
+                &self.candle_map_viewer,
+                extra,
+                on_update_planner,
+                on_candle_viewer,
+                cx,
+            )
+            .into_any_element(),
+            AppPage::Goals => render_goals_page(
+                &self.planner,
+                &self.goal_inputs,
+                extra,
+                on_add_goal,
+                on_update_planner,
+                cx,
+            )
+            .into_any_element(),
+            AppPage::Collection => render_collection_page(
+                &self.planner,
+                &self.collection_search,
+                extra,
+                on_update_planner,
+                cx,
+            )
+            .into_any_element(),
             _ => v_flex()
                 .w_full()
                 .child(render_page_header_with_action(
