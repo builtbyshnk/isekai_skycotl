@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+mod domain;
+
 use gpui_kit::{
     component::{ActiveTheme as _, StyledExt as _, TitleBar, h_flex, label::Label, v_flex},
     *,
