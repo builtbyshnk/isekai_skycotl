@@ -2,37 +2,45 @@
 
 mod assets;
 mod domain;
+mod http;
 mod theme;
 mod ui;
+
+use std::sync::Arc;
 
 use gpui_kit::{component::TitleBar, *};
 
 use assets::IsekaiAssets;
 use domain::settings::load_settings;
+use http::ReqwestHttpClient;
 use theme::apply_appearance;
 use ui::app::IsekaiApp;
 
 actions!(isekai, [Quit]);
 
 fn main() {
-    gpui_kit::application().with_assets(IsekaiAssets).run(|cx| {
-        gpui_kit::init(cx);
-        let initial_settings = load_settings();
-        apply_appearance(&initial_settings, cx);
+    gpui_kit::application()
+        .with_assets(IsekaiAssets)
+        .with_http_client(Arc::new(ReqwestHttpClient::new()))
+        .run(|cx| {
+            gpui_kit::init(cx);
+            let initial_settings = load_settings();
+            apply_appearance(&initial_settings, cx);
 
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-        cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+            cx.on_action(|_: &Quit, cx| cx.quit());
 
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(1280.), px(860.)),
-                cx,
-            ))),
-            window_min_size: Some(size(px(980.), px(640.))),
-            ..TitleBar::window_options()
-        };
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1280.), px(860.)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(980.), px(640.))),
+                ..TitleBar::window_options()
+            };
 
-        gpui_kit::open_window(options, cx, |_, cx| cx.new(IsekaiApp::new)).detach_and_log_err(cx);
-    });
+            gpui_kit::open_window(options, cx, |_, cx| cx.new(IsekaiApp::new))
+                .detach_and_log_err(cx);
+        });
 }

@@ -4,11 +4,14 @@ use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate, Utc};
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Window,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
     component::{
-        ActiveTheme as _, StyledExt as _, TitleBar, h_flex, label::Label,
-        scroll::ScrollableElement as _, v_flex,
+        ActiveTheme as _, StyledExt as _, TitleBar, h_flex,
+        label::Label,
+        scroll::ScrollableElement as _,
+        slider::{SliderEvent, SliderState},
+        v_flex,
     },
     div,
     prelude::FluentBuilder as _,
@@ -29,11 +32,15 @@ use crate::{
     theme::{apply_appearance, extra_colors},
 };
 
-use super::UiAction;
-use super::UiCallback;
 use super::components::event_reminder_key;
-use super::pages::{calendar::render_calendar_page, overview::render_overview_page};
+use super::overlay_window::{OverlayWindowView, overlay_window_bounds, overlay_window_options};
+use super::pages::{
+    calendar::render_calendar_page,
+    overlay_settings::{OverlaySliderEntities, render_overlay_settings_page},
+    overview::render_overview_page,
+};
 use super::sidebar::{AppPage, SidebarParams, render_app_sidebar};
+use super::{SettingsMutator, UiAction, UiCallback};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -69,6 +76,13 @@ pub struct IsekaiApp {
     pub discord_rpc_presence: Option<DiscordRpcPresencePayload>,
     pub session_started_at_secs: i64,
     pub update_available_version: Option<String>,
+    pub overlay_sliders: OverlaySliderEntities,
+    pub overlay_window: Option<(AnyWindowHandle, Entity<OverlayWindowView>)>,
+    pub overlay_opening: bool,
+    pub game_was_running: bool,
+    pub game_started_at_ms: Option<i64>,
+    pub game_shown_for_launch: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl IsekaiApp {
@@ -82,12 +96,103 @@ impl IsekaiApp {
         let session_started_at_secs = Utc::now().timestamp();
         let events = compute_events(&settings);
 
-        let app = Self {
+        let launch_delay = cx.new(|_| {
+            SliderState::new()
+                .min(2.0)
+                .max(5.0)
+                .step(1.0)
+                .default_value((settings.overlay.game_detection.startup_delay_ms / 1_000) as f32)
+        });
+        let opacity = cx.new(|_| {
+            SliderState::new()
+                .min(0.2)
+                .max(1.0)
+                .step(0.01)
+                .default_value(settings.overlay.opacity)
+        });
+        let scale = cx.new(|_| {
+            SliderState::new()
+                .min(0.8)
+                .max(1.4)
+                .step(0.05)
+                .default_value(settings.overlay.scale)
+        });
+        let max_events = cx.new(|_| {
+            SliderState::new()
+                .min(3.0)
+                .max(8.0)
+                .step(1.0)
+                .default_value(settings.overlay.max_events as f32)
+        });
+        let corner_radius = cx.new(|_| {
+            SliderState::new()
+                .min(0.0)
+                .max(32.0)
+                .step(1.0)
+                .default_value(settings.overlay.corner_radius as f32)
+        });
+        let mini_map_size = cx.new(|_| {
+            SliderState::new()
+                .min(220.0)
+                .max(420.0)
+                .step(10.0)
+                .default_value(settings.overlay.mini_map.size as f32)
+        });
+
+        let subscriptions = vec![
+            cx.subscribe(&launch_delay, |this, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Change(val) = event {
+                    let ms = (val.end().round() as u32).clamp(2, 5) * 1_000;
+                    this.update_settings(|s| s.overlay.game_detection.startup_delay_ms = ms, cx);
+                }
+            }),
+            cx.subscribe(&opacity, |this, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Change(val) = event {
+                    let v = val.end().clamp(0.2, 1.0);
+                    this.update_settings(|s| s.overlay.opacity = v, cx);
+                }
+            }),
+            cx.subscribe(&scale, |this, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Change(val) = event {
+                    let v = val.end().clamp(0.8, 1.4);
+                    this.update_settings(|s| s.overlay.scale = v, cx);
+                }
+            }),
+            cx.subscribe(&max_events, |this, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Change(val) = event {
+                    let v = (val.end().round() as usize).clamp(3, 8);
+                    this.update_settings(|s| s.overlay.max_events = v, cx);
+                }
+            }),
+            cx.subscribe(&corner_radius, |this, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Change(val) = event {
+                    let v = (val.end().round() as u32).min(32);
+                    this.update_settings(|s| s.overlay.corner_radius = v, cx);
+                }
+            }),
+            cx.subscribe(&mini_map_size, |this, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Change(val) = event {
+                    let v = (val.end().round() as u32).clamp(220, 420);
+                    this.update_settings(|s| s.overlay.mini_map.size = v, cx);
+                }
+            }),
+        ];
+
+        let overlay_sliders = OverlaySliderEntities {
+            launch_delay,
+            opacity,
+            scale,
+            max_events,
+            corner_radius,
+            mini_map_size,
+        };
+
+        let mut app = Self {
             discord_rpc_status: DiscordRpcStatus {
-                configured: !crate::domain::discord_rpc::resolve_discord_client_id(
+                configured: crate::domain::discord_rpc::resolve_discord_client_id(
                     &settings.discord_rpc.client_id,
                 )
-                .is_none(),
+                .is_some(),
                 ..DiscordRpcStatus::default()
             },
             settings,
@@ -103,7 +208,16 @@ impl IsekaiApp {
             discord_rpc_presence: None,
             session_started_at_secs,
             update_available_version: None,
+            overlay_sliders,
+            overlay_window: None,
+            overlay_opening: false,
+            game_was_running: false,
+            game_started_at_ms: None,
+            game_shown_for_launch: false,
+            _subscriptions: subscriptions,
         };
+
+        app.sync_overlay_window(cx);
 
         cx.spawn(async move |this, cx| {
             let mut tick: u64 = 0;
@@ -137,6 +251,38 @@ impl IsekaiApp {
                     .unwrap_or(false);
         }
 
+        if self.settings.overlay.game_detection.enabled {
+            let now_ms = Utc::now().timestamp_millis();
+            if self.sky_process_running && !self.game_was_running {
+                self.game_started_at_ms = Some(now_ms);
+                self.game_shown_for_launch = false;
+            } else if !self.sky_process_running && self.game_was_running {
+                self.game_started_at_ms = None;
+                self.game_shown_for_launch = false;
+                if self.settings.overlay.game_detection.hide_overlay_on_exit
+                    && self.settings.overlay.enabled
+                {
+                    self.settings.overlay.enabled = false;
+                    save_settings(&self.settings);
+                }
+            }
+            self.game_was_running = self.sky_process_running;
+
+            if self.sky_process_running
+                && self.settings.overlay.game_detection.show_overlay_on_start
+                && !self.game_shown_for_launch
+                && let Some(started_at) = self.game_started_at_ms
+                && now_ms - started_at
+                    >= i64::from(self.settings.overlay.game_detection.startup_delay_ms)
+            {
+                self.game_shown_for_launch = true;
+                if !self.settings.overlay.enabled {
+                    self.settings.overlay.enabled = true;
+                    save_settings(&self.settings);
+                }
+            }
+        }
+
         self.discord_rpc_presence = build_discord_rpc_presence(
             &self.settings,
             &self.events,
@@ -145,6 +291,7 @@ impl IsekaiApp {
             self.session_started_at_secs,
         );
 
+        self.sync_overlay_window(cx);
         cx.notify();
     }
 
@@ -171,6 +318,20 @@ impl IsekaiApp {
         cx.notify();
     }
 
+    pub fn update_settings(
+        &mut self,
+        mutate: impl FnOnce(&mut AppSettings),
+        cx: &mut Context<Self>,
+    ) {
+        mutate(&mut self.settings);
+        self.settings = self.settings.clone().sanitize();
+        save_settings(&self.settings);
+        apply_appearance(&self.settings, cx);
+        self.events = compute_events(&self.settings);
+        self.sync_overlay_window(cx);
+        cx.notify();
+    }
+
     pub fn update_planner(
         &mut self,
         mutate: impl FnOnce(&mut PlannerState),
@@ -178,6 +339,7 @@ impl IsekaiApp {
     ) {
         mutate(&mut self.planner);
         save_planner(&self.planner);
+        self.sync_overlay_window(cx);
         cx.notify();
     }
 
@@ -195,7 +357,66 @@ impl IsekaiApp {
     pub fn toggle_overlay_enabled(&mut self, cx: &mut Context<Self>) {
         self.settings.overlay.enabled = !self.settings.overlay.enabled;
         save_settings(&self.settings);
+        self.sync_overlay_window(cx);
         cx.notify();
+    }
+
+    pub fn sync_overlay_window(&mut self, cx: &mut Context<Self>) {
+        if self.settings.overlay.enabled {
+            if let Some((handle, view)) = &self.overlay_window {
+                let events = self.events.clone();
+                let settings = self.settings.clone();
+                let planner = self.planner.clone();
+                let bounds = overlay_window_bounds(&settings, &planner, cx);
+                let alive = handle.update(cx, |_, window, cx| {
+                    window.resize(bounds.size);
+                    view.update(cx, |overlay, cx| {
+                        overlay.events = events;
+                        overlay.settings = settings;
+                        overlay.planner = planner;
+                        cx.notify();
+                    });
+                });
+                if alive.is_err() {
+                    self.overlay_window = None;
+                } else {
+                    return;
+                }
+            }
+
+            if self.overlay_opening {
+                return;
+            }
+            self.overlay_opening = true;
+            let options = overlay_window_options(&self.settings, &self.planner, cx);
+            let events = self.events.clone();
+            let settings = self.settings.clone();
+            let planner = self.planner.clone();
+            let task = gpui_kit::open_window(options, cx, move |_, cx| {
+                cx.new(|_| OverlayWindowView {
+                    events,
+                    settings,
+                    planner,
+                })
+            });
+
+            cx.spawn(async move |this, cx| {
+                let opened = task.await;
+                let _ = this.update(cx, |app, cx| {
+                    app.overlay_opening = false;
+                    if let Ok((handle, view)) = opened {
+                        if app.settings.overlay.enabled {
+                            app.overlay_window = Some((handle, view));
+                        } else {
+                            let _ = handle.update(cx, |_, window, _| window.remove_window());
+                        }
+                    }
+                });
+            })
+            .detach();
+        } else if let Some((handle, _)) = self.overlay_window.take() {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
     }
 
     fn titlebar_breadcrumb(&self) -> String {
@@ -259,6 +480,13 @@ impl Render for IsekaiApp {
             }
         });
 
+        let on_update_settings: UiCallback<SettingsMutator> = Rc::new({
+            let entity = cx.entity();
+            move |mutate, _, cx| {
+                entity.update(cx, |this, cx| this.update_settings(mutate, cx));
+            }
+        });
+
         let page_title = translate(self.settings.language, self.active_page.title_key());
         let page_content: AnyElement = match self.active_page {
             AppPage::Overview => render_overview_page(
@@ -269,6 +497,16 @@ impl Render for IsekaiApp {
                 extra,
                 on_toggle_overlay,
                 on_toggle_reminder,
+                cx,
+            )
+            .into_any_element(),
+            AppPage::Overlay => render_overlay_settings_page(
+                &self.settings,
+                &self.events,
+                &self.planner,
+                &self.overlay_sliders,
+                extra,
+                on_update_settings,
                 cx,
             )
             .into_any_element(),
