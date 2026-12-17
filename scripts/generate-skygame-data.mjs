@@ -14,8 +14,7 @@ const sourcePath = path.join(
   "everything.json",
 );
 const outPaths = [
-  path.join(root, "src-ui", "data", "skygame", "selected-data.json"),
-  path.join(root, "src-rs", "src", "data", "skygame", "selected-data.json"),
+  path.join(root, "assets", "data", "selected-data.json"),
 ];
 
 const sourcePackage = JSON.parse(fs.readFileSync(packagePath, "utf8"));

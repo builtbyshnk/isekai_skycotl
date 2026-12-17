@@ -1,0 +1,10 @@
+[package]
+name = "isekai"
+version = "0.2.2"
+description = "Lightweight Sky: Children of the Light desktop clock, planner, and overlay built with GPUI"
+authors = ["Shashank Baghel <shnk@radcolor.dev>"]
+license = "GPL-3.0-only"
+edition = "2024"
+
+[dependencies]
+gpui-kit = "1.0.0"
